@@ -1,0 +1,241 @@
+-- ===========================================
+-- Roblox FPS Aimbot с кругом прицела
+-- Для тестирования анти-чита
+-- Использовать через executor
+-- ===========================================
+
+-- Настройки
+local Settings = {
+    AimbotEnabled = true,
+    ESPEnabled = true,
+    FOVCircleRadius = 100,  -- пиксели
+    Smoothing = 0.3,
+    AimKey = Enum.UserInputType.MouseButton2,  -- ПКМ
+    AimBone = "Head",
+    TeamCheck = false,
+    VisibleCheck = true,
+    MaxDistance = 1000
+}
+
+-- Сервисы
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+local Camera = workspace.CurrentCamera
+
+-- Интерфейс
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AimbotUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = game.CoreGui
+
+-- Круг прицела (FOV)
+local CircleFrame = Instance.new("Frame")
+CircleFrame.Name = "FOVCircle"
+CircleFrame.Size = UDim2.new(0, Settings.FOVCircleRadius * 2, 0, Settings.FOVCircleRadius * 2)
+CircleFrame.Position = UDim2.new(0.5, -Settings.FOVCircleRadius, 0.5, -Settings.FOVCircleRadius)
+CircleFrame.BackgroundTransparency = 1
+CircleFrame.Parent = ScreenGui
+
+local CircleCorner = Instance.new("UICorner")
+CircleCorner.CornerRadius = UDim.new(1, 0)
+CircleCorner.Parent = CircleFrame
+
+local CircleStroke = Instance.new("UIStroke")
+CircleStroke.Color = Color3.fromRGB(255, 0, 0)
+CircleStroke.Thickness = 2
+CircleStroke.Parent = CircleFrame
+
+-- Точка цели
+local TargetDot = Instance.new("Frame")
+TargetDot.Name = "TargetDot"
+TargetDot.Size = UDim2.new(0, 8, 0, 8)
+TargetDot.Position = UDim2.new(0.5, -4, 0.5, -4)
+TargetDot.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
+TargetDot.BackgroundTransparency = 0.7
+TargetDot.BorderSizePixel = 0
+TargetDot.Visible = false
+TargetDot.Parent = CircleFrame
+
+local DotCorner = Instance.new("UICorner")
+DotCorner.CornerRadius = UDim.new(1, 0)
+DotCorner.Parent = TargetDot
+
+-- Утилиты
+local function IsVisible(part)
+    if not Settings.VisibleCheck then return true end
+    
+    local character = LocalPlayer.Character
+    if not character then return false end
+    
+    local head = character:FindFirstChild("Head")
+    if not head then return false end
+    
+    local origin = head.Position
+    local target = part.Position
+    local direction = (target - origin).Unit
+    local ray = Ray.new(origin, direction * (target - origin).Magnitude)
+    local hit, position = workspace:FindPartOnRayWithIgnoreList(ray, {character, part.Parent})
+    
+    return hit == part
+end
+
+local function GetClosestTarget()
+    local closest = nil
+    local closestDistance = Settings.FOVCircleRadius * 10
+    local mousePos = Vector2.new(Mouse.X, Mouse.Y)
+    local centerPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        if Settings.TeamCheck and player.Team == LocalPlayer.Team then continue end
+        
+        local character = player.Character
+        if not character then continue end
+        
+        local humanoid = character:FindFirstChild("Humanoid")
+        if not humanoid or humanoid.Health <= 0 then continue end
+        
+        local aimPart = character:FindFirstChild(Settings.AimBone) or character:FindFirstChild("HumanoidRootPart")
+        if not aimPart then continue end
+        
+        local screenPos, onScreen = Camera:WorldToViewportPoint(aimPart.Position)
+        if not onScreen then continue end
+        
+        local distanceFromCenter = (Vector2.new(screenPos.X, screenPos.Y) - centerPos).Magnitude
+        if distanceFromCenter > Settings.FOVCircleRadius then continue end
+        
+        if Settings.VisibleCheck and not IsVisible(aimPart) then continue end
+        
+        local distance = (aimPart.Position - Camera.CFrame.Position).Magnitude
+        if distance > Settings.MaxDistance then continue end
+        
+        if distanceFromCenter < closestDistance then
+            closestDistance = distanceFromCenter
+            closest = {Player = player, Part = aimPart, ScreenPos = Vector2.new(screenPos.X, screenPos.Y)}
+        end
+    end
+    
+    return closest
+end
+
+-- Основной цикл
+local aimbotActive = false
+local lastTarget = nil
+
+UserInputService.InputBegan:Connect(function(input)
+    if input.UserInputType == Settings.AimKey then
+        aimbotActive = true
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Settings.AimKey then
+        aimbotActive = false
+        TargetDot.Visible = false
+        lastTarget = nil
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if not Settings.AimbotEnabled or not LocalPlayer.Character then
+        TargetDot.Visible = false
+        return
+    end
+    
+    local target = GetClosestTarget()
+    
+    -- Обновляем точку цели
+    if target then
+        TargetDot.Visible = true
+        local relativePos = target.ScreenPos - Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        local dotPos = UDim2.new(0.5, relativePos.X, 0.5, relativePos.Y)
+        TargetDot.Position = dotPos
+        lastTarget = target
+    else
+        TargetDot.Visible = false
+        lastTarget = nil
+    end
+    
+    -- Активируем aimbot при зажатии клавиши
+    if aimbotActive and target then
+        local currentCFrame = Camera.CFrame
+        local targetPosition = target.Part.Position
+        
+        -- Добавляем небольшое смещение для более естественного прицеливания
+        if Settings.AimBone == "Head" then
+            targetPosition = targetPosition + Vector3.new(0, -0.5, 0)
+        end
+        
+        local newCFrame = CFrame.lookAt(currentCFrame.Position, targetPosition)
+        local smoothedCFrame = currentCFrame:Lerp(newCFrame, Settings.Smoothing)
+        
+        Camera.CFrame = smoothedCFrame
+    end
+end)
+
+-- GUI для управления
+local ControlFrame = Instance.new("Frame")
+ControlFrame.Size = UDim2.new(0, 200, 0, 150)
+ControlFrame.Position = UDim2.new(0, 10, 0, 10)
+ControlFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+ControlFrame.BackgroundTransparency = 0.3
+ControlFrame.BorderSizePixel = 0
+ControlFrame.Parent = ScreenGui
+
+local Title = Instance.new("TextLabel")
+Title.Text = "Aimbot Controls"
+Title.Size = UDim2.new(1, 0, 0, 25)
+Title.BackgroundTransparency = 1
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Parent = ControlFrame
+
+-- Переключатели
+local function CreateToggle(text, property)
+    local toggleFrame = Instance.new("Frame")
+    toggleFrame.Size = UDim2.new(1, -10, 0, 25)
+    toggleFrame.BackgroundTransparency = 1
+    toggleFrame.Parent = ControlFrame
+    
+    local label = Instance.new("TextLabel")
+    label.Text = text
+    label.Size = UDim2.new(0.7, 0, 1, 0)
+    label.BackgroundTransparency = 1
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.Parent = toggleFrame
+    
+    local toggle = Instance.new("TextButton")
+    toggle.Text = Settings[property] and "ON" : "OFF"
+    toggle.Size = UDim2.new(0.3, 0, 1, 0)
+    toggle.Position = UDim2.new(0.7, 0, 0, 0)
+    toggle.BackgroundColor3 = Settings[property] and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(200, 0, 0)
+    toggle.Parent = toggleFrame
+    
+    toggle.MouseButton1Click:Connect(function()
+        Settings[property] = not Settings[property]
+        toggle.Text = Settings[property] and "ON" : "OFF"
+        toggle.BackgroundColor3 = Settings[property] and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(200, 0, 0)
+    end)
+    
+    return toggleFrame
+end
+
+-- Добавляем переключатели
+local yOffset = 30
+local toggles = {
+    {"Aimbot", "AimbotEnabled"},
+    {"ESP Circle", "ESPEnabled"},
+    {"Team Check", "TeamCheck"},
+    {"Visible Check", "VisibleCheck"}
+}
+
+for i, toggleData in ipairs(toggles) do
+    local toggle = CreateToggle(toggleData[1], toggleData[2])
+    toggle.Position = UDim2.new(0, 5, 0, yOffset)
+    yOffset = yOffset + 30
+end
+
+print("[Aimbot Loaded] Hold Right Mouse Button to aim. Controls in top-left.")
